@@ -319,50 +319,50 @@
   function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 
   // Mantiene turnOrder sincronizado con los jugadores registrados sin perder el turno activo
-function syncTurnOrder() {
-  // Obtener los jugadores registrados, excluyendo al Host.
-  const registeredIds = Object.values(state.players)
-    .filter(p => p && p.role !== "host" && p.id)
-    .map(p => String(p.id));
+  function syncTurnOrder() {
+    // Obtener los jugadores registrados, excluyendo al Host.
+    const registeredIds = Object.values(state.players)
+      .filter(p => p && p.role !== "host" && p.id)
+      .map(p => String(p.id));
 
-  // Conservar el orden original de la partida.
-  const previousOrder = Array.isArray(state.turnOrder)
-    ? state.turnOrder.map(String)
-    : [];
+    // Conservar el orden original de la partida.
+    const previousOrder = Array.isArray(state.turnOrder)
+      ? state.turnOrder.map(String)
+      : [];
 
-  const orderedIds = [
-    ...previousOrder.filter((playerId, index) =>
-      registeredIds.includes(playerId) &&
-      previousOrder.indexOf(playerId) === index
-    ),
-    ...registeredIds.filter(playerId =>
-      !previousOrder.includes(playerId)
-    )
-  ];
+    const orderedIds = [
+      ...previousOrder.filter((playerId, index) =>
+        registeredIds.includes(playerId) &&
+        previousOrder.indexOf(playerId) === index
+      ),
+      ...registeredIds.filter(playerId =>
+        !previousOrder.includes(playerId)
+      )
+    ];
 
-  state.turnOrder = orderedIds;
+    state.turnOrder = orderedIds;
 
-  if (orderedIds.length === 0) {
-    state.turnIndex = 0;
-    state.turnPlayerId = null;
-    return;
+    if (orderedIds.length === 0) {
+      state.turnIndex = 0;
+      state.turnPlayerId = null;
+      return;
+    }
+
+    // Mantener el turno actual si el jugador sigue registrado.
+    const currentIdx = orderedIds.indexOf(
+      String(state.turnPlayerId || "")
+    );
+
+    if (currentIdx !== -1) {
+      state.turnIndex = currentIdx;
+    } else if (state.started && !state.gameOver) {
+      state.turnIndex = 0;
+      state.turnPlayerId = orderedIds[0];
+      state.selectedCategory = null;
+      state.hasSpun = false;
+      state.selected = null;
+    }
   }
-
-  // Mantener el turno actual si el jugador sigue registrado.
-  const currentIdx = orderedIds.indexOf(
-    String(state.turnPlayerId || "")
-  );
-
-  if (currentIdx !== -1) {
-    state.turnIndex = currentIdx;
-  } else if (state.started && !state.gameOver) {
-    state.turnIndex = 0;
-    state.turnPlayerId = orderedIds[0];
-    state.selectedCategory = null;
-    state.hasSpun = false;
-    state.selected = null;
-  }
-}
 
   function renderBoard() {
     if (!state.board.length) state.board = makeBoard();
@@ -405,6 +405,15 @@ function syncTurnOrder() {
   function renderRoulette(){
     const current=state.players[state.turnPlayerId];
     const mine=isMyTurn();
+    console.log("Estado del turno:", {
+      jugadorLocal: state.name,
+      playerId: state.playerId,
+      turnPlayerId: state.turnPlayerId,
+      esMiTurno: mine,
+      turnOrder: state.turnOrder,
+      categoria: state.selectedCategory,
+      hasSpun: state.hasSpun
+    });
     const remaining=state.board.filter(c=>c.category===state.selectedCategory && !c.done).length;
     $("turnLabel").textContent=state.started?(current?"Turno de "+current.name:"Turno pendiente"):"Esperando inicio";
     $("rouletteHint").textContent=!state.started?"El Host iniciará la partida y asignará el primer turno.":mine?(state.hasSpun?"Tu categoría está activa. Elige una casilla del color correspondiente.":"¡Es tu turno! Gira la ruleta para obtener una categoría."):"Espera tu turno. La ruleta se habilitará cuando te corresponda jugar.";
@@ -867,43 +876,84 @@ function syncTurnOrder() {
     await send("PLAYER_ANSWER",payload);state.selected=null;render();toast("Respuesta enviada al Host.");
   }
 
-function advanceTurn() {
-  if (!Array.isArray(state.turnOrder) || state.turnOrder.length === 0) {
+  function advanceTurn() {
+    // Actualizar siempre la lista antes de cambiar de turno.
     syncTurnOrder();
+
+    if (!state.turnOrder.length) {
+      toast("No hay jugadores registrados para continuar.");
+      return;
+    }
+
+    const currentPlayer = String(state.turnPlayerId || "");
+    const currentIdx = state.turnOrder.indexOf(currentPlayer);
+
+    // Si el jugador actual ya no está registrado, comenzar desde el primero.
+    const nextIdx = currentIdx >= 0
+      ? (currentIdx + 1) % state.turnOrder.length
+      : 0;
+
+    state.turnIndex = nextIdx;
+    state.turnPlayerId = state.turnOrder[nextIdx];
+
+    // Limpiar la jugada anterior.
+    state.selectedCategory = null;
+    state.hasSpun = false;
+    state.selected = null;
+
+    console.log("Cambio de turno:", {
+      turnOrder: state.turnOrder,
+      turnIndex: state.turnIndex,
+      turnPlayerId: state.turnPlayerId,
+      jugador: state.players[state.turnPlayerId]?.name
+    });
   }
 
-  if (!state.turnOrder.length) return;
+  async function decide(answerId, accepted) {
+    if (state.gameOver) return;
 
-  // Calcular el siguiente turno usando el ID actual,
-  // no un índice que pudiera estar desactualizado.
-  const currentIdx = state.turnOrder.indexOf(
-    String(state.turnPlayerId || "")
-  );
+    const answer = state.pending.find(a => a.id === answerId);
+    if (!answer) return;
 
-  const baseIdx = currentIdx >= 0
-    ? currentIdx
-    : Math.max(0, state.turnIndex || 0);
+    // Evitar aprobar una respuesta de un jugador que ya no tiene el turno.
+    if (String(answer.playerId) !== String(state.turnPlayerId)) {
+      toast("Esta respuesta no corresponde al turno actual.");
+      return;
+    }
 
-  state.turnIndex = (baseIdx + 1) % state.turnOrder.length;
-  state.turnPlayerId = state.turnOrder[state.turnIndex] || null;
+    state.pending = state.pending.filter(a => a.id !== answerId);
 
-  // Reiniciar los datos de la jugada anterior.
-  state.selectedCategory = null;
-  state.hasSpun = false;
-  state.selected = null;
-}
-
-  async function decide(answerId,accepted){
-    if(state.gameOver) return;
-    const answer=state.pending.find(a=>a.id===answerId);if(!answer)return;
-    state.pending=state.pending.filter(a=>a.id!==answerId);
-    if(accepted){
+    if (accepted) {
       state.score[answer.playerId] =
         (state.score[answer.playerId] || 0) + 1;
+
+      // Avanzar al siguiente jugador.
       advanceTurn();
     }
-    await send("ANSWER_RESULT",{playerId:answer.playerId,cellId:answer.cellId,accepted,score:state.score[answer.playerId]||0});
-    await sendState();render();toast(accepted?"Respuesta aprobada. Sigue el siguiente jugador.":"Respuesta rechazada. El jugador conserva su turno.");
+
+    // Enviar resultado al jugador que respondió.
+    await send("ANSWER_RESULT", {
+      playerId: answer.playerId,
+      cellId: answer.cellId,
+      accepted,
+      score: state.score[answer.playerId] || 0
+    });
+
+    // Enviar el estado actualizado a todos los participantes.
+    await sendState();
+
+    render();
+
+    if (accepted) {
+      const nextPlayer = state.players[state.turnPlayerId];
+
+      toast(
+        "Respuesta aprobada. Siguiente turno: " +
+        (nextPlayer?.name || "jugador siguiente")
+      );
+    } else {
+      toast("Respuesta rechazada. El jugador conserva su turno.");
+    }
   }
 
   $("createBtn").onclick=async()=>{try{$("createBtn").disabled=true;await connect();let code=randomCode();await enterRoom("host",code,$("hostName").value.trim()||"Host")}catch(e){toast(e.message||"Error al crear sala.")}finally{$("createBtn").disabled=false}};
