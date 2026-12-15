@@ -327,7 +327,14 @@
     const board=state.board.length?state.board:makeBoard();
     $("board").innerHTML=board.map((cell,i)=>{
       const cat=category(cell.category);
-      const available=state.started && isMyTurn() && state.selectedCategory===cell.category && !cell.done;
+      const available = Boolean(
+  state.started &&
+  isMyTurn() &&
+  state.hasSpun &&
+  state.selectedCategory &&
+  state.selectedCategory === cell.category &&
+  !cell.done
+);
       const disabled=state.role==="host" || !available;
       return `<button class="cell ${cat.color} ${cell.done?"done":""} ${available?"available":""} ${state.selected===cell.id?"selected":""}" data-cell="${cell.id}" ${disabled?"disabled":""}>
         <span class="cat text-[11px] font-black tracking-wide">${cat.short}</span>
@@ -471,7 +478,20 @@
       }
     });
 
-    state.channel.on("broadcast",{event:"PLAYER_JOIN"},({payload})=>{if(state.role==="host"&&payload?.player){state.players[payload.player.id]=payload.player;renderPlayers();sendState()}});
+    state.channel.on("broadcast", { event: "PLAYER_JOIN" }, async ({ payload }) => {
+  if (state.role === "host" && payload?.player) {
+    state.players[payload.player.id] = payload.player;
+    if (payload.player.role !== "host" && !state.turnOrder.includes(payload.player.id)) {
+      state.turnOrder.push(payload.player.id);
+      if (!state.turnPlayerId) {
+        state.turnIndex = 0;
+        state.turnPlayerId = state.turnOrder[0];
+      }
+    }
+    renderPlayers();
+    await sendState();
+  }
+});
     state.channel.on("broadcast",{event:"SYNC_REQUEST"},()=>{if(state.role==="host")sendState()});
 
     // Solicitud de giro: el Host valida el turno y realiza el sorteo autoritativo.
