@@ -22,6 +22,8 @@
     .cell:disabled{opacity:.65;cursor:not-allowed}
     .cell.selected{border-color:white;box-shadow:0 0 0 2px #ffffff55}
     .cell.available{outline:3px solid #fff;outline-offset:1px;box-shadow:0 0 14px #ffffff55;opacity:1}
+    /* La categoría sorteada se resalta también en los tableros de quienes esperan turno. */
+    .cell.category-active{outline:3px solid #fff;outline-offset:1px;box-shadow:0 0 14px #ffffff55;opacity:1!important}
 
     /* Estilo visual y palomita para casillas aprobadas */
     .cell.done{opacity:1!important;border-color:#ffffff;box-shadow:inset 0 0 0 2px rgba(0,0,0,.35)}
@@ -346,17 +348,19 @@
     const board = state.board;
     $("board").innerHTML=board.map((cell,i)=>{
       const cat=category(cell.category);
-      const available = Boolean(
+      // La categoría sorteada se muestra activa en TODOS los tableros.
+      // La posibilidad de seleccionar casillas sigue limitada al jugador en turno.
+      const categoryActive = Boolean(
         state.started &&
         !state.gameOver &&
-        isMyTurn() &&
         state.hasSpun &&
         state.selectedCategory &&
         state.selectedCategory === cell.category &&
         !cell.done
       );
+      const available = categoryActive && isMyTurn();
       const disabled = state.role === "host" || !available;
-      return `<button type="button" class="cell ${cat.color} ${cell.done?"done":""} ${available?"available":""} ${state.selected===cell.id?"selected":""}" data-cell="${cell.id}" ${disabled?"disabled":""}>
+      return `<button type="button" class="cell ${cat.color} ${cell.done?"done":""} ${categoryActive?"category-active":""} ${available?"available":""} ${state.selected===cell.id?"selected":""}" data-cell="${cell.id}" ${disabled?"disabled":""}>
         <span class="cat text-[11px] font-black tracking-wide">${cat.short}</span>
         <span class="num text-lg font-black">${String(i+1).padStart(2,"0")}</span>
       </button>`;
