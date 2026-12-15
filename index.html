@@ -323,8 +323,9 @@
   function isMyTurn(){return state.role==="player" && state.turnPlayerId===state.playerId}
   function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 
-  function renderBoard(){
-    const board=state.board.length?state.board:makeBoard();
+  function renderBoard() {
+  if (!state.board.length) state.board = makeBoard();
+  const board = state.board;
     $("board").innerHTML=board.map((cell,i)=>{
       const cat=category(cell.category);
       const available = Boolean(
@@ -508,21 +509,28 @@
       state.wheelRotation += 1800 + ((360-((current+center)%360))%360);
       const spin={id:id(),playerId:player.id,playerName:player.name,category:picked.key,createdAt:new Date().toISOString()};
       state.spinHistory.unshift(spin);
-      await send("CATEGORY_SPUN",{category:picked.key,rotation:state.wheelRotation,spin});
+      await send("CATEGORY_SPUN", {
+  category: picked.key,
+  rotation: state.wheelRotation,
+  spin,
+  started: state.started,
+  turnPlayerId: state.turnPlayerId
+});
       await sendState();
       render();
     });
 
     state.channel.on("broadcast", { event: "CATEGORY_SPUN" }, ({ payload }) => {
-      if(state.role==="host" || !payload) return;
-      state.selectedCategory=payload.category;
-      state.hasSpun=true;
-      state.wheelRotation=payload.rotation;
-      if(payload.spin) state.spinHistory.unshift(payload.spin);
-      render();
-      toast("Categoría seleccionada: "+category(payload.category).label);
-    });
-
+  if (state.role === "host" || !payload) return;
+  if (typeof payload.started === "boolean") state.started = payload.started;
+  if (payload.turnPlayerId) state.turnPlayerId = payload.turnPlayerId;
+  state.selectedCategory = payload.category;
+  state.hasSpun = true;
+  state.wheelRotation = payload.rotation;
+  if (payload.spin) state.spinHistory.unshift(payload.spin);
+  render();
+  toast("Categoría seleccionada: " + category(payload.category).label);
+});
     state.channel.on("broadcast", { event: "PASS_TURN" }, async ({ payload }) => {
       if(state.role!=="host" || !payload || payload.playerId!==state.turnPlayerId || !state.hasSpun) return;
       advanceTurn();
