@@ -123,7 +123,7 @@
             <h2 class="font-bold text-lg">🎯 Ruleta de categorías</h2>
             <span class="pill" id="turnLabel">Esperando inicio</span>
           </div>
-          <p class="muted text-sm text-center mb-3" id="rouletteHint">El Host iniciará la partida y asignará el primer turno.</p>
+          <p class="muted text-sm text-center mb-3" id="rouletteHint">El Host iniciará la partida.</p>
           <div class="wheel-wrap mb-4">
             <div class="wheel-pointer"></div>
             <div id="categoryWheel" class="wheel">
@@ -137,7 +137,7 @@
           <div class="text-center mb-3"><div class="text-xs muted">CATEGORÍA SELECCIONADA</div><div id="selectedWheelCategory" class="text-xl font-black">—</div></div>
           <div class="flex flex-wrap justify-center gap-2">
             <button id="spinBtn" class="btn btn-primary" disabled>🎡 Girar ruleta</button>
-            <button id="passTurnBtn" class="btn btn-soft hidden-view" disabled>Pasar turno</button>
+            <button id="passTurnBtn" class="btn btn-soft hidden-view" disabled>Siguiente categoría</button>
           </div>
           <div class="mt-4 border-t border-slate-700 pt-3"><h3 class="font-bold text-sm mb-2">Historial de giros</h3><div id="spinHistory" class="space-y-2 text-sm"><p class="muted">Todavía no hay giros.</p></div></div>
         </div>
@@ -205,8 +205,11 @@
     gameOver:false,
     winner:null,
     bingoClaimed:false,
-    turnOrder:[],turnIndex:0,turnPlayerId:null,selectedCategory:null,
-    hasSpun:false,spinHistory:[],wheelRotation:0
+    selectedCategory: null,
+    hasSpun: false,
+    spinHistory: [],
+    wheelRotation: 0,
+    answeredPlayers: {}
   };
   let toastTimer;
   function toast(message){$("toast").textContent=message;$("toast").classList.remove("hidden-view");clearTimeout(toastTimer);toastTimer=setTimeout(()=>$("toast").classList.add("hidden-view"),3000)}
@@ -315,62 +318,21 @@
 
   function category(key){return categories.find(c=>c.key===key)||categories[0]}
   function pickedIndex(key){return categories.findIndex(c=>c.key===key)}
-  function isMyTurn(){return state.role==="player" && String(state.turnPlayerId||"")===String(state.playerId||"")}
-  function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-
-  // Mantiene turnOrder sincronizado con los jugadores registrados sin perder el turno activo
-  function syncTurnOrder() {
-    // Obtener los jugadores registrados, excluyendo al Host.
-    const registeredIds = Object.values(state.players)
-      .filter(p => p && p.role !== "host" && p.id)
-      .map(p => String(p.id));
-
-    // Conservar el orden original de la partida.
-    const previousOrder = Array.isArray(state.turnOrder)
-      ? state.turnOrder.map(String)
-      : [];
-
-    const orderedIds = [
-      ...previousOrder.filter((playerId, index) =>
-        registeredIds.includes(playerId) &&
-        previousOrder.indexOf(playerId) === index
-      ),
-      ...registeredIds.filter(playerId =>
-        !previousOrder.includes(playerId)
-      )
-    ];
-
-    state.turnOrder = orderedIds;
-
-    if (orderedIds.length === 0) {
-      state.turnIndex = 0;
-      state.turnPlayerId = null;
-      return;
-    }
-
-    // Mantener el turno actual si el jugador sigue registrado.
-    const currentIdx = orderedIds.indexOf(
-      String(state.turnPlayerId || "")
-    );
-
-    if (currentIdx !== -1) {
-      state.turnIndex = currentIdx;
-    } else if (state.started && !state.gameOver) {
-      state.turnIndex = 0;
-      state.turnPlayerId = orderedIds[0];
-      state.selectedCategory = null;
-      state.hasSpun = false;
-      state.selected = null;
-    }
+  function isMyTurn(){
+    // Ya no existen turnos individuales.
+    // Todos los jugadores participan simultáneamente.
+    return state.role === "player";
   }
+  function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 
   function renderBoard() {
     if (!state.board.length) state.board = makeBoard();
+
     const board = state.board;
-    $("board").innerHTML=board.map((cell,i)=>{
-      const cat=category(cell.category);
-      // La categoría sorteada se muestra activa en TODOS los tableros.
-      // La posibilidad de seleccionar casillas sigue limitada al jugador en turno.
+
+    $("board").innerHTML = board.map((cell, i) => {
+      const cat = category(cell.category);
+
       const categoryActive = Boolean(
         state.started &&
         !state.gameOver &&
@@ -379,14 +341,45 @@
         state.selectedCategory === cell.category &&
         !cell.done
       );
-      const available = categoryActive && isMyTurn();
-      const disabled = state.role === "host" || !available;
-      return `<button type="button" class="cell ${cat.color} ${cell.done?"done":""} ${categoryActive?"category-active":""} ${available?"available":""} ${state.selected===cell.id?"selected":""}" data-cell="${cell.id}" ${disabled?"disabled":""}>
-        <span class="cat text-[11px] font-black tracking-wide">${cat.short}</span>
-        <span class="num text-lg font-black">${String(i+1).padStart(2,"0")}</span>
-      </button>`;
+
+      // Cada jugador puede enviar una respuesta por categoría.
+      const alreadyAnswered = Boolean(
+        state.answeredPlayers[state.playerId]
+      );
+
+      const available =
+        categoryActive &&
+        state.role === "player" &&
+        !alreadyAnswered;
+
+      const disabled =
+        state.role === "host" ||
+        !available;
+
+      return `
+        <button
+          type="button"
+          class="cell ${cat.color}
+            ${cell.done ? "done" : ""}
+            ${categoryActive ? "category-active" : ""}
+            ${available ? "available" : ""}
+            ${state.selected === cell.id ? "selected" : ""}"
+          data-cell="${cell.id}"
+          ${disabled ? "disabled" : ""}
+        >
+          <span class="cat text-[11px] font-black tracking-wide">
+            ${cat.short}
+          </span>
+          <span class="num text-lg font-black">
+            ${String(i + 1).padStart(2, "0")}
+          </span>
+        </button>
+      `;
     }).join("");
-    $("board").querySelectorAll("[data-cell]").forEach(b=>b.addEventListener("click",()=>selectCell(b.dataset.cell)));
+
+    $("board").querySelectorAll("[data-cell]").forEach(b => {
+      b.addEventListener("click", () => selectCell(b.dataset.cell));
+    });
   }
 
   function renderPlayers(){
@@ -402,29 +395,65 @@
     $("pendingList").querySelectorAll("[data-reject]").forEach(b=>b.onclick=()=>decide(b.dataset.reject,false));
   }
 
-  function renderRoulette(){
-    const current=state.players[state.turnPlayerId];
-    const mine=isMyTurn();
-    console.log("Estado del turno:", {
-      jugadorLocal: state.name,
-      playerId: state.playerId,
-      turnPlayerId: state.turnPlayerId,
-      esMiTurno: mine,
-      turnOrder: state.turnOrder,
-      categoria: state.selectedCategory,
-      hasSpun: state.hasSpun
-    });
-    const remaining=state.board.filter(c=>c.category===state.selectedCategory && !c.done).length;
-    $("turnLabel").textContent=state.started?(current?"Turno de "+current.name:"Turno pendiente"):"Esperando inicio";
-    $("rouletteHint").textContent=!state.started?"El Host iniciará la partida y asignará el primer turno.":mine?(state.hasSpun?"Tu categoría está activa. Elige una casilla del color correspondiente.":"¡Es tu turno! Gira la ruleta para obtener una categoría."):"Espera tu turno. La ruleta se habilitará cuando te corresponda jugar.";
-    $("spinBtn").disabled=!state.started || !mine || state.hasSpun || state.gameOver;
-    $("spinBtn").textContent=state.hasSpun?"Categoría asignada":"🎡 Girar ruleta";
-    $("selectedWheelCategory").textContent=state.selectedCategory?category(state.selectedCategory).label:"—";
-    $("categoryWheel").style.transform=`rotate(${state.wheelRotation}deg)`;
-    const canPass=mine && state.hasSpun && remaining===0 && !state.gameOver;
-    $("passTurnBtn").classList.toggle("hidden-view",!canPass);
-    $("passTurnBtn").disabled=!canPass;
-    $("spinHistory").innerHTML=state.spinHistory.length?state.spinHistory.slice(0,12).map(item=>`<div class="flex justify-between items-center gap-2"><span>${esc(item.playerName)}</span><span class="pill ${category(item.category).color}">${esc(category(item.category).short)}</span></div>`).join(""):'<p class="muted">Todavía no hay giros.</p>';
+  function renderRoulette() {
+    $("turnLabel").textContent =
+      state.started
+        ? "Participación simultánea"
+        : "Esperando inicio";
+
+    $("rouletteHint").textContent =
+      !state.started
+        ? "El Host iniciará la partida."
+        : state.hasSpun
+          ? "¡Categoría activa! Todos los jugadores pueden seleccionar una casilla y enviar su respuesta."
+          : "Todos los jugadores pueden girar la ruleta para iniciar la siguiente categoría.";
+
+    $("spinBtn").disabled =
+      !state.started ||
+      state.hasSpun ||
+      state.gameOver ||
+      state.role === "host";
+
+    $("spinBtn").textContent =
+      state.hasSpun
+        ? "Categoría asignada"
+        : "🎡 Girar ruleta";
+
+    $("selectedWheelCategory").textContent =
+      state.selectedCategory
+        ? category(state.selectedCategory).label
+        : "—";
+
+    $("categoryWheel").style.transform =
+      `rotate(${state.wheelRotation}deg)`;
+
+    // El Host puede avanzar cuando ya no hay respuestas pendientes.
+    const canAdvance =
+      state.role === "host" &&
+      state.started &&
+      state.hasSpun &&
+      state.pending.length === 0 &&
+      !state.gameOver;
+
+    $("passTurnBtn").classList.toggle(
+      "hidden-view",
+      !canAdvance
+    );
+
+    $("passTurnBtn").disabled = !canAdvance;
+    $("passTurnBtn").textContent = "Siguiente categoría";
+
+    $("spinHistory").innerHTML =
+      state.spinHistory.length
+        ? state.spinHistory.slice(0, 12).map(item => `
+            <div class="flex justify-between items-center gap-2">
+              <span>${esc(item.playerName)}</span>
+              <span class="pill ${category(item.category).color}">
+                ${esc(category(item.category).short)}
+              </span>
+            </div>
+          `).join("")
+        : '<p class="muted">Todavía no hay giros.</p>';
   }
 
   function render(){
@@ -512,9 +541,7 @@
         state.score = payload.score || {};
         state.gameOver = !!payload.gameOver;
         state.winner = payload.winner || null;
-        state.turnOrder = Array.isArray(payload.turnOrder) ? payload.turnOrder : state.turnOrder;
-        state.turnIndex = Number.isInteger(payload.turnIndex) ? payload.turnIndex : state.turnIndex;
-        state.turnPlayerId = payload.turnPlayerId || null;
+        state.answeredPlayers = payload.answeredPlayers || {};
         state.selectedCategory = payload.selectedCategory || null;
         state.hasSpun = !!payload.hasSpun;
         state.spinHistory = Array.isArray(payload.spinHistory) ? payload.spinHistory : state.spinHistory;
@@ -537,7 +564,6 @@
     state.channel.on("broadcast", { event: "PLAYER_JOIN" }, async ({ payload }) => {
       if (state.role === "host" && payload?.player) {
         state.players[payload.player.id] = payload.player;
-        syncTurnOrder();
         renderPlayers();
         await sendState();
       }
@@ -545,71 +571,121 @@
 
     state.channel.on("broadcast",{event:"SYNC_REQUEST"},async ()=>{
       if(state.role==="host") {
-        syncTurnOrder();
         await sendState();
       }
     });
 
-    // Solicitud de giro: el Host valida el turno y realiza el sorteo autoritativo.
     state.channel.on("broadcast", { event: "SPIN_REQUEST" }, async ({ payload }) => {
-      if(state.role!=="host" || !payload || !state.started || state.gameOver) return;
-      if(String(payload.playerId||"")!==String(state.turnPlayerId||"") || state.hasSpun) return;
-      const player=state.players[payload.playerId];
-      if(!player || player.role==="host") return;
-      const picked=categories[Math.floor(Math.random()*categories.length)];
-      state.selectedCategory=picked.key;
-      state.hasSpun=true;
-      const center=pickedIndex(picked.key)*72+36;
-      const current=((state.wheelRotation%360)+360)%360;
-      state.wheelRotation += 1800 + ((360-((current+center)%360))%360);
-      const spin={id:id(),playerId:player.id,playerName:player.name,category:picked.key,createdAt:new Date().toISOString()};
+      if (
+        state.role !== "host" ||
+        !payload ||
+        !state.started ||
+        state.gameOver ||
+        state.hasSpun
+      ) return;
+
+      const player = state.players[payload.playerId];
+
+      if (!player || player.role === "host") return;
+
+      // El Host realiza un único sorteo compartido.
+      const picked = categories[
+        Math.floor(Math.random() * categories.length)
+      ];
+
+      state.selectedCategory = picked.key;
+      state.hasSpun = true;
+      state.answeredPlayers = {};
+
+      const center = pickedIndex(picked.key) * 72 + 36;
+      const current = ((state.wheelRotation % 360) + 360) % 360;
+
+      state.wheelRotation +=
+        1800 + ((360 - ((current + center) % 360)) % 360);
+
+      const spin = {
+        id: id(),
+        playerId: player.id,
+        playerName: player.name,
+        category: picked.key,
+        createdAt: new Date().toISOString()
+      };
+
       state.spinHistory.unshift(spin);
+
       await send("CATEGORY_SPUN", {
         category: picked.key,
         rotation: state.wheelRotation,
-        spin,
-        started: state.started,
-        turnOrder: state.turnOrder,
-        turnIndex: state.turnIndex,
-        turnPlayerId: state.turnPlayerId
+        spin
       });
+
       await sendState();
       render();
+
+      toast("Categoría seleccionada: " + picked.label);
     });
 
     state.channel.on("broadcast", { event: "CATEGORY_SPUN" }, ({ payload }) => {
       if (state.role === "host" || !payload) return;
-      if (typeof payload.started === "boolean") state.started = payload.started;
-      if (Array.isArray(payload.turnOrder)) state.turnOrder = payload.turnOrder;
-      if (Number.isInteger(payload.turnIndex)) state.turnIndex = payload.turnIndex;
-      if (payload.turnPlayerId) state.turnPlayerId = payload.turnPlayerId;
+
       state.selectedCategory = payload.category;
       state.hasSpun = true;
-      state.wheelRotation = Number(payload.rotation) || state.wheelRotation;
+      state.answeredPlayers = {};
+
+      state.wheelRotation =
+        Number(payload.rotation) || state.wheelRotation;
+
       if (payload.spin) {
-        const exists = state.spinHistory.some(s => s.id === payload.spin.id);
-        if (!exists) state.spinHistory.unshift(payload.spin);
+        const exists = state.spinHistory.some(
+          s => s.id === payload.spin.id
+        );
+
+        if (!exists) {
+          state.spinHistory.unshift(payload.spin);
+        }
       }
+
       render();
-      toast("Categoría seleccionada: " + category(payload.category).label);
+
+      toast(
+        "Categoría seleccionada: " +
+        category(payload.category).label
+      );
     });
 
-    state.channel.on("broadcast", { event: "PASS_TURN" }, async ({ payload }) => {
-      if(state.role!=="host" || !payload || String(payload.playerId||"")!==String(state.turnPlayerId||"") || !state.hasSpun) return;
-      advanceTurn();
-      await sendState();
-      render();
-    });
-
-    // Recibir respuestas de los jugadores (solo Host)
     state.channel.on("broadcast", { event: "PLAYER_ANSWER" }, ({ payload }) => {
-      if (state.role === "host" && payload && !state.gameOver) {
-        if(String(payload.playerId||"")!==String(state.turnPlayerId||"") || !state.hasSpun || payload.category!==state.selectedCategory) return;
-        if(state.pending.some(a=>a.playerId===payload.playerId)) return;
-        state.pending.unshift(payload);
-        renderPending();
-        toast("Nueva respuesta de " + payload.playerName);
-      }
+      if (
+        state.role !== "host" ||
+        !payload ||
+        state.gameOver ||
+        !state.started ||
+        !state.hasSpun
+      ) return;
+
+      const player = state.players[payload.playerId];
+
+      if (!player || player.role === "host") return;
+
+      if (payload.category !== state.selectedCategory) return;
+
+      // Comprobar que no haya una respuesta pendiente o aprobada
+      // del mismo jugador para esta categoría.
+      if (state.answeredPlayers[payload.playerId]) return;
+
+      if (
+        !payload.id ||
+        !payload.cellId ||
+        typeof payload.answer !== "string" ||
+        !payload.answer.trim()
+      ) return;
+
+      state.answeredPlayers[payload.playerId] = "pending";
+
+      state.pending.unshift(payload);
+
+      render();
+
+      toast("Nueva respuesta de " + payload.playerName);
     });
 
     // Recibir reclamación de BINGO (solo Host)
@@ -697,13 +773,12 @@
     state.channel.on("broadcast", { event: "GAME_STARTED" }, ({ payload }) => {
       state.started = true;
       state.gameOver = false;
-      if (payload && Array.isArray(payload.turnOrder)) state.turnOrder = payload.turnOrder;
-      if (payload && Number.isInteger(payload.turnIndex)) state.turnIndex = payload.turnIndex;
-      if (payload && payload.turnPlayerId) state.turnPlayerId = payload.turnPlayerId;
       state.selectedCategory = null;
       state.hasSpun = false;
+      state.answeredPlayers = {};
 
       render();
+
       toast("¡La partida ha comenzado!");
     });
 
@@ -734,14 +809,6 @@
       // Fusionar con jugadores ya registrados por PLAYER_JOIN / ROOM_STATE para evitar vaciados transitorios
       state.players = { ...state.players, ...connectedPlayers };
 
-      if (state.role === "host") {
-        const prevTurn = state.turnPlayerId;
-        syncTurnOrder();
-        if (prevTurn !== state.turnPlayerId) {
-          await sendState();
-        }
-      }
-
       render();
     });
 
@@ -758,9 +825,13 @@
       round: state.round,
       gameOver: state.gameOver,
       winner: state.winner,
-      turnOrder:state.turnOrder,turnIndex:state.turnIndex,turnPlayerId:state.turnPlayerId,
-      selectedCategory:state.selectedCategory,hasSpun:state.hasSpun,spinHistory:state.spinHistory,
-      wheelRotation:state.wheelRotation
+
+      selectedCategory: state.selectedCategory,
+      hasSpun: state.hasSpun,
+      answeredPlayers: state.answeredPlayers,
+
+      spinHistory: state.spinHistory,
+      wheelRotation: state.wheelRotation
     });
   }
 
@@ -796,8 +867,11 @@
     state.gameOver = false;
     state.winner = null;
     state.bingoClaimed = savedBingoClaimed;
-    state.turnOrder=[];state.turnIndex=0;state.turnPlayerId=null;state.selectedCategory=null;
-    state.hasSpun=false;state.spinHistory=[];state.wheelRotation=0;
+    state.selectedCategory = null;
+    state.hasSpun = false;
+    state.answeredPlayers = {};
+    state.spinHistory = [];
+    state.wheelRotation = 0;
 
     state.hostId = null;
 
@@ -860,78 +934,117 @@
     }
   }
 
-  function selectCell(cellId){
-    const cell=state.board.find(c=>c.id===cellId);
-    if(!cell || !isMyTurn() || !state.hasSpun || cell.done || cell.category!==state.selectedCategory) return;
-    state.selected=cellId;
-    $("selectedCategory").textContent=category(cell.category).label;
-    $("answerInput").value="";render();$("answerInput").focus();
-  }
+  function selectCell(cellId) {
+    const cell = state.board.find(c => c.id === cellId);
 
-  async function submitAnswer(){
-    const answer=$("answerInput").value.trim();if(!answer)return toast("Escribe una respuesta.");
-    const cell=state.board.find(c=>c.id===state.selected);if(!cell)return;
-    if(!isMyTurn() || !state.hasSpun || cell.category!==state.selectedCategory) return toast("No tienes una categoría activa para esta casilla.");
-    const payload={id:id(),playerId:state.playerId,playerName:state.name,cellId:cell.id,category:cell.category,answer,createdAt:new Date().toISOString()};
-    await send("PLAYER_ANSWER",payload);state.selected=null;render();toast("Respuesta enviada al Host.");
-  }
+    if (!cell) return;
 
-  function advanceTurn() {
-    // Actualizar siempre la lista antes de cambiar de turno.
-    syncTurnOrder();
+    if (state.role !== "player") return;
 
-    if (!state.turnOrder.length) {
-      toast("No hay jugadores registrados para continuar.");
+    if (!state.started || state.gameOver || !state.hasSpun) {
       return;
     }
 
-    const currentPlayer = String(state.turnPlayerId || "");
-    const currentIdx = state.turnOrder.indexOf(currentPlayer);
+    if (state.answeredPlayers[state.playerId]) {
+      return toast("Ya enviaste una respuesta para esta categoría.");
+    }
 
-    // Si el jugador actual ya no está registrado, comenzar desde el primero.
-    const nextIdx = currentIdx >= 0
-      ? (currentIdx + 1) % state.turnOrder.length
-      : 0;
+    if (
+      cell.done ||
+      cell.category !== state.selectedCategory
+    ) {
+      return;
+    }
 
-    state.turnIndex = nextIdx;
-    state.turnPlayerId = state.turnOrder[nextIdx];
+    state.selected = cellId;
 
-    // Limpiar la jugada anterior.
-    state.selectedCategory = null;
-    state.hasSpun = false;
+    $("selectedCategory").textContent =
+      category(cell.category).label;
+
+    $("answerInput").value = "";
+
+    render();
+
+    $("answerInput").focus();
+  }
+
+  async function submitAnswer() {
+    const answer = $("answerInput").value.trim();
+
+    if (!answer) {
+      return toast("Escribe una respuesta.");
+    }
+
+    if (
+      state.role !== "player" ||
+      !state.started ||
+      state.gameOver ||
+      !state.hasSpun
+    ) {
+      return toast("No hay una categoría activa.");
+    }
+
+    if (state.answeredPlayers[state.playerId]) {
+      return toast("Ya enviaste una respuesta para esta categoría.");
+    }
+
+    const cell = state.board.find(c => c.id === state.selected);
+
+    if (!cell) return;
+
+    if (
+      cell.done ||
+      cell.category !== state.selectedCategory
+    ) {
+      return toast("Selecciona una casilla de la categoría activa.");
+    }
+
+    const payload = {
+      id: id(),
+      playerId: state.playerId,
+      playerName: state.name,
+      cellId: cell.id,
+      category: cell.category,
+      answer,
+      createdAt: new Date().toISOString()
+    };
+
+    await send("PLAYER_ANSWER", payload);
+
+    // Bloquear temporalmente una segunda respuesta del mismo jugador.
+    state.answeredPlayers[state.playerId] = "pending";
+
     state.selected = null;
 
-    console.log("Cambio de turno:", {
-      turnOrder: state.turnOrder,
-      turnIndex: state.turnIndex,
-      turnPlayerId: state.turnPlayerId,
-      jugador: state.players[state.turnPlayerId]?.name
-    });
+    render();
+
+    toast("Respuesta enviada al Host. Espera su aprobación.");
   }
 
   async function decide(answerId, accepted) {
     if (state.gameOver) return;
 
-    const answer = state.pending.find(a => a.id === answerId);
+    const answer = state.pending.find(
+      a => a.id === answerId
+    );
+
     if (!answer) return;
 
-    // Evitar aprobar una respuesta de un jugador que ya no tiene el turno.
-    if (String(answer.playerId) !== String(state.turnPlayerId)) {
-      toast("Esta respuesta no corresponde al turno actual.");
-      return;
-    }
-
-    state.pending = state.pending.filter(a => a.id !== answerId);
+    // Evitar procesar dos veces una respuesta.
+    state.pending = state.pending.filter(
+      a => a.id !== answerId
+    );
 
     if (accepted) {
       state.score[answer.playerId] =
         (state.score[answer.playerId] || 0) + 1;
 
-      // Avanzar al siguiente jugador.
-      advanceTurn();
+      state.answeredPlayers[answer.playerId] = "approved";
+    } else {
+      // Si se rechaza, el jugador puede intentarlo nuevamente.
+      delete state.answeredPlayers[answer.playerId];
     }
 
-    // Enviar resultado al jugador que respondió.
     await send("ANSWER_RESULT", {
       playerId: answer.playerId,
       cellId: answer.cellId,
@@ -939,20 +1052,14 @@
       score: state.score[answer.playerId] || 0
     });
 
-    // Enviar el estado actualizado a todos los participantes.
     await sendState();
 
     render();
 
     if (accepted) {
-      const nextPlayer = state.players[state.turnPlayerId];
-
-      toast(
-        "Respuesta aprobada. Siguiente turno: " +
-        (nextPlayer?.name || "jugador siguiente")
-      );
+      toast("Respuesta de " + answer.playerName + " aprobada. +1 punto.");
     } else {
-      toast("Respuesta rechazada. El jugador conserva su turno.");
+      toast("Respuesta de " + answer.playerName + " rechazada.");
     }
   }
 
@@ -960,28 +1067,75 @@
   $("joinBtn").onclick=async()=>{const name=$("playerName").value.trim(),code=$("roomInput").value.trim().toUpperCase();if(!name||code.length!==6)return toast("Escribe tu nombre y un código de 6 caracteres.");try{$("joinBtn").disabled=true;await connect();await enterRoom("player",code,name)}catch(e){toast(e.message||"No fue posible entrar. Verifica el código y la conexión.")}finally{$("joinBtn").disabled=false}};
   $("sendAnswerBtn").onclick=()=>submitAnswer().catch(e=>toast(e.message));
   $("cancelAnswerBtn").onclick=()=>{state.selected=null;render()};
-  $("startGameBtn").onclick=async()=>{
-    if(state.role!=="host") return;
-    syncTurnOrder();
-    if(!state.turnOrder.length) return toast("Necesitas al menos un jugador para iniciar.");
-    state.turnIndex=0;state.turnPlayerId=state.turnOrder[0];state.selectedCategory=null;state.hasSpun=false;state.spinHistory=[];state.wheelRotation=0;
-    state.started=true;
-    await send("GAME_STARTED",{
-      turnOrder: state.turnOrder,
-      turnIndex: state.turnIndex,
-      turnPlayerId: state.turnPlayerId
-    });
-    await sendState();render();
-    toast("Partida iniciada. Turno de "+(state.players[state.turnPlayerId]?.name||"primer jugador")+".");
+  $("startGameBtn").onclick = async () => {
+    if (state.role !== "host") return;
+
+    const players = Object.values(state.players).filter(
+      p => p && p.role !== "host"
+    );
+
+    if (!players.length) {
+      return toast("Necesitas al menos un jugador para iniciar.");
+    }
+
+    state.selectedCategory = null;
+    state.hasSpun = false;
+    state.answeredPlayers = {};
+
+    state.spinHistory = [];
+    state.wheelRotation = 0;
+
+    state.started = true;
+    state.gameOver = false;
+    state.winner = null;
+
+    await send("GAME_STARTED", {});
+
+    await sendState();
+
+    render();
+
+    toast("¡Partida iniciada! Todos pueden participar.");
   };
-  $("spinBtn").onclick=async()=>{
-    if(!isMyTurn() || !state.started || state.hasSpun) return;
-    try{$("spinBtn").disabled=true;await send("SPIN_REQUEST",{playerId:state.playerId});}
-    catch(e){toast(e.message||"No fue posible girar la ruleta.");render();}
+  $("spinBtn").onclick = async () => {
+    if (
+      state.role !== "player" ||
+      !state.started ||
+      state.hasSpun ||
+      state.gameOver
+    ) return;
+
+    try {
+      $("spinBtn").disabled = true;
+
+      await send("SPIN_REQUEST", {
+        playerId: state.playerId
+      });
+
+    } catch (e) {
+      toast(e.message || "No fue posible girar la ruleta.");
+      render();
+    }
   };
-  $("passTurnBtn").onclick=async()=>{
-    if(!isMyTurn() || !state.hasSpun) return;
-    await send("PASS_TURN",{playerId:state.playerId});
+  $("passTurnBtn").onclick = async () => {
+    if (
+      state.role !== "host" ||
+      !state.started ||
+      !state.hasSpun ||
+      state.pending.length > 0 ||
+      state.gameOver
+    ) return;
+
+    state.selectedCategory = null;
+    state.hasSpun = false;
+    state.answeredPlayers = {};
+    state.selected = null;
+
+    await sendState();
+
+    render();
+
+    toast("Categoría cerrada. ¡Pueden girar nuevamente!");
   };
   $("copyCodeBtn").onclick=async()=>{try{await navigator.clipboard.writeText(state.roomCode);toast("Código copiado.")}catch(e){toast("Código de sala: "+state.roomCode)}};
 
@@ -1016,9 +1170,11 @@
     state.pending = [];
     state.score = {};
     state.bingoClaimed = false;
-    syncTurnOrder();
-    state.turnIndex=0;state.turnPlayerId=state.turnOrder[0]||null;state.selectedCategory=null;
-    state.hasSpun=false;state.spinHistory=[];state.wheelRotation=0;
+    state.selectedCategory = null;
+    state.hasSpun = false;
+    state.answeredPlayers = {};
+    state.spinHistory = [];
+    state.wheelRotation = 0;
 
     Object.values(state.players).forEach(player=>{
       player.lastAnswer = "";
