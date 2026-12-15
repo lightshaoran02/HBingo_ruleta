@@ -125,8 +125,6 @@
           <div class="wheel-wrap mb-4">
             <div class="wheel-pointer"></div>
             <div id="categoryWheel" class="wheel">
-              <!-- Etiquetas alineadas al centro de cada sector (36°, 108°, 180°, 252°, 324°) 
-                   Nota: CSS rotate(0deg) apunta a la derecha (3 en punto), por lo que 0deg del conic-gradient (12 en punto) equivale a -90deg en transform -->
               <span class="wheel-label" style="transform:rotate(-54deg) translate(44px,-7px)">DÉCADA</span>
               <span class="wheel-label" style="transform:rotate(18deg) translate(44px,-7px)">AÑO ± 3</span>
               <span class="wheel-label" style="transform:rotate(90deg) translate(44px,-7px);color:#1b1b1b;text-shadow:none">ARTISTA</span>
@@ -172,7 +170,6 @@
 <div id="toast" class="toast hidden-view" role="status"></div>
 <script>
 (() => {
-  // Pega aquí los datos del proyecto Supabase (Project Settings > API).
   const SUPABASE_URL = "https://rlyakfdgbklibjbcsena.supabase.co";
   const SUPABASE_ANON_KEY = "sb_publishable_Azw8dBWxtMwiiloUr-BZFA_nl68LXyK";
 
@@ -243,7 +240,6 @@
   function makeBoard(){
     const deck = categories.flatMap(c => Array(5).fill(c.key));
 
-    // Mezclar aleatoriamente las 25 casillas
     for(let i = deck.length - 1; i > 0; i--){
       const j = Math.floor(Math.random() * (i + 1));
       [deck[i], deck[j]] = [deck[j], deck[i]];
@@ -259,7 +255,6 @@
   function checkBingo(board){
     const size = 5;
 
-    // Revisar filas horizontales
     for(let row = 0; row < size; row++){
       const line = Array.from(
         {length:size},
@@ -271,7 +266,6 @@
       }
     }
 
-    // Revisar columnas verticales
     for(let col = 0; col < size; col++){
       const line = Array.from(
         {length:size},
@@ -283,7 +277,6 @@
       }
     }
 
-    // Diagonal principal
     const diagonal1 = Array.from(
       {length:size},
       (_,i) => board[i * size + i]
@@ -293,7 +286,6 @@
       return true;
     }
 
-    // Diagonal secundaria
     const diagonal2 = Array.from(
       {length:size},
       (_,i) => board[i * size + (size - 1 - i)]
@@ -323,19 +315,44 @@
   function isMyTurn(){return state.role==="player" && state.turnPlayerId===state.playerId}
   function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 
+  // Mantiene turnOrder sincronizado con los jugadores conectados sin perder el turno activo
+  function syncTurnOrder() {
+    const orderedIds = Object.values(state.players)
+      .filter(p => p.role !== "host")
+      .map(p => p.id);
+
+    state.turnOrder = orderedIds;
+
+    if (!orderedIds.length) {
+      state.turnIndex = 0;
+      state.turnPlayerId = null;
+      return;
+    }
+
+    const currentIdx = orderedIds.indexOf(state.turnPlayerId);
+    if (currentIdx !== -1) {
+      state.turnIndex = currentIdx;
+    } else if (state.started && !state.gameOver) {
+      state.turnIndex = 0;
+      state.turnPlayerId = orderedIds[0];
+      state.selectedCategory = null;
+      state.hasSpun = false;
+    }
+  }
+
   function renderBoard() {
-  if (!state.board.length) state.board = makeBoard();
-  const board = state.board;
+    if (!state.board.length) state.board = makeBoard();
+    const board = state.board;
     $("board").innerHTML=board.map((cell,i)=>{
       const cat=category(cell.category);
       const available = Boolean(
-  state.started &&
-  isMyTurn() &&
-  state.hasSpun &&
-  state.selectedCategory &&
-  state.selectedCategory === cell.category &&
-  !cell.done
-);
+        state.started &&
+        isMyTurn() &&
+        state.hasSpun &&
+        state.selectedCategory &&
+        state.selectedCategory === cell.category &&
+        !cell.done
+      );
       const disabled=state.role==="host" || !available;
       return `<button class="cell ${cat.color} ${cell.done?"done":""} ${available?"available":""} ${state.selected===cell.id?"selected":""}" data-cell="${cell.id}" ${disabled?"disabled":""}>
         <span class="cat text-[11px] font-black tracking-wide">${cat.short}</span>
@@ -378,16 +395,13 @@
     $("roomTitle").textContent=state.role==="host"?"Sala del Host":"Sala de juego";
     $("roomCodeLabel").textContent=state.roomCode;
     $("roleLabel").textContent=state.role==="host"?"Vista de Host":"Vista de jugador";
-    $("gameStatus").textContent=state.started?"Partida en curso":"Esperando inicio";
     if(state.gameOver){
       $("gameStatus").textContent = "🏆 Ronda terminada";
-
       $("winnerBanner").classList.remove("hidden-view");
       $("winnerBanner").textContent =
         "🏆 ¡BINGO! Ganador: " + state.winner;
     }else{
       $("winnerBanner").classList.add("hidden-view");
-
       $("gameStatus").textContent = state.started
         ? "Ronda " + state.round + " en curso"
         : "Esperando inicio";
@@ -444,6 +458,7 @@
     if(state.channel)await state.client.removeChannel(state.channel);
     const channelName="hbingo_room_"+state.roomCode;
     state.channel=state.client.channel(channelName,{config:{broadcast:{self:false},presence:{key:state.playerId}}});
+
     state.channel.on("broadcast",{event:"ROOM_STATE"},({payload})=>{
       if(state.role !== "host" && payload){
         const incomingRound = Number(payload.round) || 1;
@@ -461,7 +476,7 @@
         state.score = payload.score || {};
         state.gameOver = !!payload.gameOver;
         state.winner = payload.winner || null;
-        state.turnOrder = payload.turnOrder || state.turnOrder;
+        state.turnOrder = Array.isArray(payload.turnOrder) ? payload.turnOrder : state.turnOrder;
         state.turnIndex = Number.isInteger(payload.turnIndex) ? payload.turnIndex : state.turnIndex;
         state.turnPlayerId = payload.turnPlayerId || null;
         state.selectedCategory = payload.selectedCategory || null;
@@ -469,9 +484,11 @@
         state.spinHistory = payload.spinHistory || state.spinHistory;
         state.wheelRotation = Number(payload.wheelRotation) || 0;
 
-        state.players = Object.fromEntries(
-          (payload.players || []).map(p => [p.id,p])
-        );
+        if (Array.isArray(payload.players) && payload.players.length) {
+          state.players = Object.fromEntries(
+            payload.players.map(p => [p.id, p])
+          );
+        }
 
         state.hostId = payload.hostId || state.hostId;
 
@@ -480,19 +497,14 @@
     });
 
     state.channel.on("broadcast", { event: "PLAYER_JOIN" }, async ({ payload }) => {
-  if (state.role === "host" && payload?.player) {
-    state.players[payload.player.id] = payload.player;
-    if (payload.player.role !== "host" && !state.turnOrder.includes(payload.player.id)) {
-      state.turnOrder.push(payload.player.id);
-      if (!state.turnPlayerId) {
-        state.turnIndex = 0;
-        state.turnPlayerId = state.turnOrder[0];
+      if (state.role === "host" && payload?.player) {
+        state.players[payload.player.id] = payload.player;
+        syncTurnOrder();
+        renderPlayers();
+        await sendState();
       }
-    }
-    renderPlayers();
-    await sendState();
-  }
-});
+    });
+
     state.channel.on("broadcast",{event:"SYNC_REQUEST"},()=>{if(state.role==="host")sendState()});
 
     // Solicitud de giro: el Host valida el turno y realiza el sorteo autoritativo.
@@ -510,27 +522,32 @@
       const spin={id:id(),playerId:player.id,playerName:player.name,category:picked.key,createdAt:new Date().toISOString()};
       state.spinHistory.unshift(spin);
       await send("CATEGORY_SPUN", {
-  category: picked.key,
-  rotation: state.wheelRotation,
-  spin,
-  started: state.started,
-  turnPlayerId: state.turnPlayerId
-});
+        category: picked.key,
+        rotation: state.wheelRotation,
+        spin,
+        started: state.started,
+        turnOrder: state.turnOrder,
+        turnIndex: state.turnIndex,
+        turnPlayerId: state.turnPlayerId
+      });
       await sendState();
       render();
     });
 
     state.channel.on("broadcast", { event: "CATEGORY_SPUN" }, ({ payload }) => {
-  if (state.role === "host" || !payload) return;
-  if (typeof payload.started === "boolean") state.started = payload.started;
-  if (payload.turnPlayerId) state.turnPlayerId = payload.turnPlayerId;
-  state.selectedCategory = payload.category;
-  state.hasSpun = true;
-  state.wheelRotation = payload.rotation;
-  if (payload.spin) state.spinHistory.unshift(payload.spin);
-  render();
-  toast("Categoría seleccionada: " + category(payload.category).label);
-});
+      if (state.role === "host" || !payload) return;
+      if (typeof payload.started === "boolean") state.started = payload.started;
+      if (Array.isArray(payload.turnOrder)) state.turnOrder = payload.turnOrder;
+      if (Number.isInteger(payload.turnIndex)) state.turnIndex = payload.turnIndex;
+      if (payload.turnPlayerId) state.turnPlayerId = payload.turnPlayerId;
+      state.selectedCategory = payload.category;
+      state.hasSpun = true;
+      state.wheelRotation = payload.rotation;
+      if (payload.spin) state.spinHistory.unshift(payload.spin);
+      render();
+      toast("Categoría seleccionada: " + category(payload.category).label);
+    });
+
     state.channel.on("broadcast", { event: "PASS_TURN" }, async ({ payload }) => {
       if(state.role!=="host" || !payload || payload.playerId!==state.turnPlayerId || !state.hasSpun) return;
       advanceTurn();
@@ -607,7 +624,6 @@
           saveSession();
         }
 
-        // Actualizar puntuación local de inmediato antes del render
         if (typeof payload.score === "number") {
           state.score[state.playerId] = payload.score;
         }
@@ -632,15 +648,20 @@
     });
 
     // Iniciar partida en los dispositivos de los jugadores
-    state.channel.on("broadcast", { event: "GAME_STARTED" }, () => {
+    state.channel.on("broadcast", { event: "GAME_STARTED" }, ({ payload }) => {
       state.started = true;
       state.gameOver = false;
+      if (payload && Array.isArray(payload.turnOrder)) state.turnOrder = payload.turnOrder;
+      if (payload && Number.isInteger(payload.turnIndex)) state.turnIndex = payload.turnIndex;
+      if (payload && payload.turnPlayerId) state.turnPlayerId = payload.turnPlayerId;
+      state.selectedCategory = null;
+      state.hasSpun = false;
 
       render();
       toast("¡La partida ha comenzado!");
     });
 
-    state.channel.on("presence", { event: "sync" }, () => {
+    state.channel.on("presence", { event: "sync" }, async () => {
       const presence = state.channel.presenceState();
       const connectedPlayers = {};
 
@@ -656,8 +677,26 @@
         }
       }
 
+      // Conservar al Host local si está en sala
+      if (state.role === "host" && state.playerId && !connectedPlayers[state.playerId]) {
+        connectedPlayers[state.playerId] = {
+          id: state.playerId,
+          name: state.name,
+          role: "host"
+        };
+      }
+
       state.players = connectedPlayers;
-      renderPlayers();
+
+      if (state.role === "host") {
+        const prevTurn = state.turnPlayerId;
+        syncTurnOrder();
+        if (prevTurn !== state.turnPlayerId) {
+          await sendState();
+        }
+      }
+
+      render();
     });
 
     const status=await new Promise((resolve,reject)=>{state.channel.subscribe(async s=>{if(s==="SUBSCRIBED"){setConnection("Conectado",true);try{await state.channel.track({id:state.playerId,name:state.name,role:state.role,joinedAt:new Date().toISOString()});resolve(s)}catch(e){reject(e)}}else if(s==="CHANNEL_ERROR"||s==="TIMED_OUT"||s==="CLOSED"){setConnection("Sin conexión");if(s!=="CLOSED")reject(Error("No fue posible conectar con la sala: "+s))}})});
@@ -792,6 +831,7 @@
   }
 
   function advanceTurn(){
+    syncTurnOrder();
     if(!state.turnOrder.length) return;
     state.turnIndex=(state.turnIndex+1)%state.turnOrder.length;
     state.turnPlayerId=state.turnOrder[state.turnIndex] || null;
@@ -817,11 +857,16 @@
   $("cancelAnswerBtn").onclick=()=>{state.selected=null;render()};
   $("startGameBtn").onclick=async()=>{
     if(state.role!=="host") return;
-    state.turnOrder=Object.values(state.players).filter(p=>p.role!=="host").map(p=>p.id);
+    syncTurnOrder();
     if(!state.turnOrder.length) return toast("Necesitas al menos un jugador para iniciar.");
     state.turnIndex=0;state.turnPlayerId=state.turnOrder[0];state.selectedCategory=null;state.hasSpun=false;state.spinHistory=[];state.wheelRotation=0;
     state.started=true;
-    await send("GAME_STARTED",{});await sendState();render();
+    await send("GAME_STARTED",{
+      turnOrder: state.turnOrder,
+      turnIndex: state.turnIndex,
+      turnPlayerId: state.turnPlayerId
+    });
+    await sendState();render();
     toast("Partida iniciada. Turno de "+(state.players[state.turnPlayerId]?.name||"primer jugador")+".");
   };
   $("spinBtn").onclick=async()=>{
@@ -866,7 +911,7 @@
     state.pending = [];
     state.score = {};
     state.bingoClaimed = false;
-    state.turnOrder=Object.values(state.players).filter(p=>p.role!=="host").map(p=>p.id);
+    syncTurnOrder();
     state.turnIndex=0;state.turnPlayerId=state.turnOrder[0]||null;state.selectedCategory=null;
     state.hasSpun=false;state.spinHistory=[];state.wheelRotation=0;
 
